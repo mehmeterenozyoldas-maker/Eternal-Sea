@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ETHEREAL MORPHOLOGY | Somatic Feedback Loop</title>
+    
+    <style>
+        /* INSTALLATION MODE CSS */
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #000000;
+            overflow: hidden;
+            cursor: none; /* Hide cursor for immersion */
+        }
+
+        /* The Canvas container */
+        main {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        /* HUD / UI Layer - Minimalist Research Aesthetic */
+        #ui-layer {
+            position: absolute;
+            bottom: 40px;
+            left: 40px;
+            z-index: 10;
+            font-family: 'Courier New', Courier, monospace; /* Monospaced for data aesthetic */
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 12px;
+            line-height: 1.5;
+            pointer-events: none;
+            mix-blend-mode: exclusion; /* Ensures text is visible on any background */
+        }
+
+        h1 {
+            font-weight: 400;
+            font-size: 14px;
+            letter-spacing: 2px;
+            margin: 0 0 10px 0;
+            text-transform: uppercase;
+            border-bottom: 1px solid rgba(255,255,255,0.3);
+            display: inline-block;
+            padding-bottom: 5px;
+        }
+
+        .data-row {
+            display: flex;
+            gap: 20px;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            font-weight: 300;
+            letter-spacing: 4px;
+            font-size: 14px;
+            text-transform: uppercase;
+            animation: pulse 2s infinite;
+            z-index: 100;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 0.3; }
+            50% { opacity: 1; }
+            100% { opacity: 0.3; }
+        }
+
+        #btn-twin {
+            background: transparent;
+            border: 1px solid rgba(255,255,255,0.3);
+            color: rgba(255,255,255,0.6);
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 10px;
+            padding: 5px 10px;
+            cursor: pointer;
+            margin-top: 15px;
+            text-transform: uppercase;
+            pointer-events: auto;
+            transition: all 0.3s;
+        }
+
+        #btn-twin:hover {
+            background: rgba(255,255,255,0.1);
+            color: white;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading">Initializing Neural Bridge...</div>
+
+    <div id="ui-layer">
+        <h1>System Status: Active</h1>
+        <div class="data-row">
+            <span id="stat-entropy">ENTROPY: 0.000</span>
+            <span id="stat-valence">VALENCE: NEUTRAL</span>
+            <span id="stat-focus">FOCUS: 0%</span>
+        </div>
+        <div style="margin-top:5px; opacity: 0.5;" id="stat-network">NETWORK: LOCAL ONLY</div>
+        <div style="margin-top:5px; opacity: 0.5;">fps: <span id="stat-fps">0</span></div>
+        <button id="btn-twin">OPEN TWIN</button>
+    </div>
+
+    <main id="sketch-container"></main>
+
+    <!-- P5.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.js"></script>
+
+    <script type="module">
+        import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.js";
+
+        // ==========================================
+        // SHADER ARCHITECTURE (GLSL)
+        // Implementation of Domain Warping FBM
+        // ==========================================
+        
+        const vertShader = `
+            precision highp float;
+            attribute vec3 aPosition;
+            attribute vec2 aTexCoord;
+            varying vec2 vTexCoord;
+            void main() {
+                vTexCoord = aTexCoord;
+                vec4 positionVec = vec4(aPosition, 1.0);
+                positionVec.xy = positionVec.xy * 2.0 - 1.0;
+                gl_Position = positionVec;
+            }
+        `;
+
+        const fragShader = `
+            precision highp float;
+            varying vec2 vTexCoord;
+
+            uniform vec2 u_resolution;
+            uniform float u_time;
+            
+            // Somatic Uniforms
+            uniform float u_entropy;   // Chaos level (Movement)
+            uniform float u_focus;     // Sharpness (Stillness)
+            uniform vec3 u_colorA;     // Palette Color 1
+            uniform vec3 u_colorB;     // Palette Color 2
+            uniform vec2 u_lightPos;   // Head Position (Parallax)
+
+            // Random function
+            float random (in vec2 _st) {
+                return fract(sin(dot(_st.xy, vec2(12.9898,78.233))) * 43758.5453123);
+            }
+
+            // Value Noise (Smooth random)
+            float noise (in vec2 _st) {
+                vec2 i = floor(_st);
+                vec2 f = fract(_st);
+                // Cubic Hermite Curve
+                f = f * f * (3.0 - 2.0 * f);
+                float a = random(i);
+                float b = random(i + vec2(1.0, 0.0));
+                float c = random(i + vec2(0.0, 1.0));
+                float d = random(i + vec2(1.0, 1.0));
+                return mix(a, b, f.x) + (c - a)* f.y * (1.0 - f.x) + (d - b) * f.x * f.y;
+            }
+
+            // Fractional Brownian Motion (The backbone of nature simulation)
+            #define OCTAVES 6
+            float fbm (in vec2 _st) {
+                float v = 0.0;
+                float a = 0.5;
+                vec2 shift = vec2(100.0);
+                // Rotate to reduce axial bias
+                mat2 rot = mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.50));
+                for (int i = 0; i < OCTAVES; ++i) {
+                    v += a * noise(_st);
+                    _st = rot * _st * 2.0 + shift;
+                    a *= 0.5;
+                }
+                return v;
+            }
+
+            // Domain Warping function (f(p) = fbm( p + fbm(p) ))
+            // This creates the "marble" or "smoke" liquid look
+            float domainWarp(vec2 p, out vec2 q, out vec2 r) {
+                // First layer of warp
+                q.x = fbm( p + vec2(0.0, 0.0) + 0.1 * u_time );
+                q.y = fbm( p + vec2(5.2, 1.3) + 0.2 * u_time );
+
+                // Second layer of warp (recursive)
+                r.x = fbm( p + 4.0*q + vec2(1.7, 9.2) + 0.15 * u_time + (u_lightPos.x * 0.5));
+                r.y = fbm( p + 4.0*q + vec2(8.3, 2.8) + 0.126 * u_time + (u_lightPos.y * 0.5));
+
+                // Final FBM
+                return fbm( p + 4.0*r );
+            }
+
+            void main() {
+                // Normalize coordinates
+                vec2 st = gl_FragCoord.xy/u_resolution.xy;
+                // Aspect ratio correction
+                st.x *= u_resolution.x/u_resolution.y;
+                
+                // Zoom out slightly
+                st *= 3.0;
+
+                vec2 q = vec2(0.);
+                vec2 r = vec2(0.);
+
+                // Calculate the warped field
+                float pattern = domainWarp(st, q, r);
+
+                // --- COLOR MAPPING ---
+                // Mix between the computed warp and the color palette
+                // u_focus controls how "sharp" the color bands are
+                
+                vec3 finalColor = mix(u_colorA, u_colorB, clamp(pattern * pattern * 4.0, 0.0, 1.0));
+
+                // Add secondary color derived from the 'r' vector (turbulence)
+                finalColor += vec3(r.x, r.y, r.x) * 0.2 * u_entropy;
+
+                // --- AESTHETIC POST-PROCESSING ---
+                
+                // 1. Shadow/Depth based on the derivative of the pattern
+                float shadow = pow(pattern, 3.0); 
+                finalColor *= (0.5 + shadow);
+
+                // 2. Vignette (Darken corners)
+                vec2 uv = gl_FragCoord.xy / u_resolution.xy;
+                float vignette = 1.0 - smoothstep(0.5, 1.5, length(uv - 0.5) * 1.5);
+                finalColor *= vignette;
+
+                // 3. Film Grain (Noise overlay)
+                float grain = random(uv * u_time) * 0.07;
+                finalColor += grain;
+
+                gl_FragColor = vec4(finalColor, 1.0);
+            }
+        `;
+
+        // ==========================================
+        // SOMATIC ENGINE (JS)
+        // Logic to smooth inputs and map physics
+        // ==========================================
+
+        const bc = new BroadcastChannel('somatic_network');
+        let lastLocalTrackTime = 0;
+        let lastRemoteTrackTime = 0;
+
+        let video;
+        let faceLandmarker;
+        let lastVideoTime = -1;
+        
+        // State Vectors (Smoothed values)
+        let state = {
+            headX: 0.5,       // 0 to 1
+            headY: 0.5,
+            smile: 0,
+            frown: 0,
+            openMouth: 0,
+            velocity: 0,      // Head speed
+            entropy: 0,       // Accumulated chaos
+            focus: 0.5,       // Stillness
+        };
+
+        // Target Vectors (Raw values from AI)
+        let target = { ...state };
+        
+        let theShader;
+        let startTime;
+
+        // Color Palettes (Cosine Gradients)
+        // Palette 0: Deep Sea (Calm)
+        // Palette 1: Magma (Agitated)
+        const palettes = {
+            calm: { a: [0.1, 0.2, 0.3], b: [0.6, 0.8, 0.9] },
+            agitated: { a: [0.5, 0.0, 0.1], b: [1.0, 0.7, 0.2] },
+            ethereal: { a: [0.2, 0.0, 0.3], b: [0.1, 0.8, 0.7] } // Default
+        };
+        let currentPalette = { ...palettes.ethereal };
+
+        bc.onmessage = (event) => {
+            if (event.data.type === 'state') {
+                // Use remote data if local tracking isn't active recently
+                if (millis() - lastLocalTrackTime > 200) {
+                    target.headX = event.data.target.headX;
+                    target.headY = event.data.target.headY;
+                    target.smile = event.data.target.smile;
+                    target.frown = event.data.target.frown;
+                    target.openMouth = event.data.target.openMouth;
+                    
+                    lastRemoteTrackTime = millis();
+                    
+                    // Hide loading if we are getting remote data
+                    let loadingEl = select('#loading');
+                    if (loadingEl) loadingEl.style('display', 'none');
+                }
+            }
+        };
+
+        // --- MEDIAPIPE SETUP ---
+        async function setupMediaPipe() {
+            try {
+                const filesetResolver = await FilesetResolver.forVisionTasks(
+                    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
+                );
+                faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+                    baseOptions: {
+                        modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
+                        delegate: "GPU"
+                    },
+                    outputFaceBlendshapes: true,
+                    outputFaceLandmarks: true,
+                    runningMode: "VIDEO"
+                });
+                
+                // Start video only after model loads
+                startVideo();
+            } catch(e) {
+                console.error(e);
+                select('#loading').html('INITIALIZATION FAILED');
+            }
+        }
+
+        function startVideo() {
+            video = createCapture(VIDEO, () => {
+                select('#loading').style('display', 'none');
+                console.log("Visual cortex active.");
+            });
+            video.size(640, 480);
+            video.hide();
+        }
+
+        // --- P5.JS SETUP ---
+        window.setup = function() {
+            // Create a canvas that fills the window
+            let c = createCanvas(windowWidth, windowHeight, WEBGL);
+            c.parent('sketch-container');
+            pixelDensity(1); // Performance over super-resolution
+            
+            theShader = createShader(vertShader, fragShader);
+            startTime = millis();
+            
+            setupMediaPipe();
+            noStroke();
+
+            document.getElementById('btn-twin').addEventListener('click', () => {
+                window.open(window.location.href, '_blank', 'width=800,height=600');
+            });
+        };
+
+        window.windowResized = function() {
+            resizeCanvas(windowWidth, windowHeight);
+        };
+
+        window.draw = function() {
+            // 1. PROCESS AI INPUT
+            if (faceLandmarker && video && video.elt.readyState >= 2) {
+                let now = millis();
+                if (now - lastVideoTime > 30) { // Limit detection rate
+                    lastVideoTime = now;
+                    let results = faceLandmarker.detectForVideo(video.elt, now);
+                    processResults(results);
+                }
+            }
+
+            // 2. PHYSICS SMOOTHING (LERP)
+            // We never jump values; we flow to them.
+            let smoothFactor = 0.05; // Very slow, heavy feel
+            
+            state.headX = lerp(state.headX, target.headX, smoothFactor);
+            state.headY = lerp(state.headY, target.headY, smoothFactor);
+            state.smile = lerp(state.smile, target.smile, 0.1);
+            state.frown = lerp(state.frown, target.frown, 0.1);
+            
+            // Calculate velocity (difference between frames)
+            let vel = dist(state.headX, state.headY, target.headX, target.headY);
+            state.velocity = lerp(state.velocity, vel * 50.0, 0.1);
+
+            // Mapping:
+            // Entropy increases with movement and frowning
+            // Focus increases with stillness and neutral/smiling
+            state.entropy = map(state.velocity + state.frown, 0, 1.5, 0.2, 2.0);
+            state.focus = map(state.velocity, 0, 1.0, 1.0, 0.0, true);
+
+            // Color Interpolation
+            // If smiling -> Go to Ethereal/Calm. If Frowning -> Go to Agitated.
+            let valence = state.smile - state.frown; // Positive = happy, Negative = angry
+            
+            let targetPal = palettes.ethereal;
+            if (valence > 0.2) targetPal = palettes.calm;
+            if (valence < -0.2) targetPal = palettes.agitated;
+
+            // Smoothly transition colors
+            for(let i=0; i<3; i++) {
+                currentPalette.a[i] = lerp(currentPalette.a[i], targetPal.a[i], 0.02);
+                currentPalette.b[i] = lerp(currentPalette.b[i], targetPal.b[i], 0.02);
+            }
+
+            // 3. RENDER SHADER
+            shader(theShader);
+
+            theShader.setUniform('u_resolution', [width, height]);
+            // Time moves faster if agitated (entropy)
+            let timeFlow = (millis() - startTime) * 0.0005 * (0.5 + state.entropy);
+            theShader.setUniform('u_time', timeFlow);
+            
+            theShader.setUniform('u_entropy', state.entropy);
+            theShader.setUniform('u_focus', state.focus);
+            theShader.setUniform('u_colorA', currentPalette.a);
+            theShader.setUniform('u_colorB', currentPalette.b);
+            // Parallax effect: map head position to light/warp direction
+            theShader.setUniform('u_lightPos', [state.headX - 0.5, state.headY - 0.5]);
+
+            rect(-width/2, -height/2, width, height);
+
+            // 4. UPDATE HUD
+            updateUI();
+        };
+
+        function processResults(results) {
+            if (results.faceLandmarks.length > 0) {
+                lastLocalTrackTime = millis();
+                // 1. Head Tracking (Nose Tip)
+                const nose = results.faceLandmarks[0][1];
+                // Mirror X for intuitive interaction
+                target.headX = 1.0 - nose.x; 
+                target.headY = nose.y;
+
+                // 2. Expressions
+                const shapes = results.faceBlendshapes[0].categories;
+                const getScore = (name) => shapes.find(s => s.categoryName === name)?.score || 0;
+                
+                target.smile = (getScore('mouthSmileLeft') + getScore('mouthSmileRight')) / 2;
+                target.frown = (getScore('browDownLeft') + getScore('browDownRight')) / 2;
+                target.openMouth = getScore('jawOpen');
+
+                // Broadcast our state to other windows
+                bc.postMessage({ type: 'state', target: target });
+            } else {
+                // Drift to center if no face found AND no remote data
+                if (millis() - lastRemoteTrackTime > 200) {
+                    target.headX = 0.5;
+                    target.headY = 0.5;
+                }
+            }
+        }
+
+        function updateUI() {
+            select('#stat-entropy').html(`ENTROPY: ${state.entropy.toFixed(3)}`);
+            select('#stat-focus').html(`FOCUS: ${(state.focus * 100).toFixed(0)}%`);
+            select('#stat-fps').html(frameRate().toFixed(0));
+            
+            let vText = "NEUTRAL";
+            if (state.smile > 0.3) vText = "POSITIVE";
+            if (state.frown > 0.3) vText = "NEGATIVE";
+            select('#stat-valence').html(`VALENCE: ${vText}`);
+
+            let netStatus = "LOCAL ONLY";
+            if (millis() - lastLocalTrackTime < 200 && millis() - lastRemoteTrackTime < 200) {
+                netStatus = "SYNCED (SEND/RECV)";
+            } else if (millis() - lastLocalTrackTime < 200) {
+                netStatus = "BROADCASTING";
+            } else if (millis() - lastRemoteTrackTime < 200) {
+                netStatus = "RECEIVING REMOTE";
+            }
+            select('#stat-network').html(`NETWORK: ${netStatus}`);
+        }
+
+    </script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "name": "Ethereal Morphology",
+  "description": "Somatic Feedback Loop using FaceLandmarker and p5.js shaders.",
+  "requestFramePermissions": ["camera"]
+}
